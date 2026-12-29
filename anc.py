@@ -358,6 +358,385 @@ def getFlightBrandPrices(
     return all_results
 
 
+def exportar_equipaje_a_csv(
+    all_results,
+    origin,
+    destiny,
+    filename="extraccion_equipaje_latam.csv",
+    tipo_vuelo="Todos",
+    moneda="CLP",
+):
+    """Exporta Basic / Light_Delta / Full_Delta + Carry_On / Maleta_23kg."""
+    print(f"\nExportando equipaje a {filename}...")
+
+    fecha_extraccion = datetime.now().strftime("%Y-%m-%d")
+    ruta = f"{origin}-{destiny}"
+    headers = [
+        "Ruta", "Fecha_Extraccion", "Fecha_Vuelo", "Hora_Salida", "Escalas",
+        "Basic", "Light_Delta", "Full_Delta", "Carry_On", "Maleta_23kg",
+        "Modalidad", "Moneda",
+    ]
+
+    file_exists = os.path.isfile(filename)
+
+    with open(filename, mode='a', newline='', encoding='utf-8') as file:
+        writer = csv.writer(file, delimiter=';')
+        if not file_exists:
+            writer.writerow(headers)
+
+        for dia in all_results:
+            fecha_vuelo = dia.get("fecha_extraida", "")
+            dia_moneda = dia.get("moneda", moneda)
+            for vuelo in dia.get("vuelos", []):
+                num_escalas = int(_to_numeric(vuelo.get("escalas", 0)))
+                if tipo_vuelo == "Boteados" and num_escalas == 0:
+                    continue
+                if tipo_vuelo == "Directos" and num_escalas > 0:
+                    continue
+
+                writer.writerow([
+                    ruta,
+                    fecha_extraccion,
+                    fecha_vuelo,
+                    vuelo.get("hora_salida", ""),
+                    num_escalas,
+                    _format_csv_number(vuelo.get("Basic", 0), dia_moneda),
+                    _format_csv_number(vuelo.get("Light_Delta", 0), dia_moneda),
+                    _format_csv_number(vuelo.get("Full_Delta", 0), dia_moneda),
+                    _format_csv_number(vuelo.get("Carry_On", 0), dia_moneda),
+                    _format_csv_number(vuelo.get("Maleta_23kg", 0), dia_moneda),
+                    tipo_vuelo,
+                    dia_moneda,
+                ])
+
+    print("Exportación de equipaje completada exitosamente.")
+
+
+def _volver_a_lista_vuelos(driver, wait, flight_list_url):
+    """Retorna a la lista de vuelos limpiando sesión/carrito abandonado para evitar ERR_HTTP2."""
+    if driver.current_url == flight_list_url:
+        return
+    try:
+        driver.delete_all_cookies()
+        driver.execute_script("window.sessionStorage.clear();")
+    except Exception:
+        pass
+    try:
+        driver.get(flight_list_url)
+        estado = generals.esperar_y_determinar_flujo(driver, wait, timeout=22)
+        src = (driver.page_source or "").lower()
+        if estado != "normal" or "err_http2" in src or "no se puede acceder a este sitio" in src or "err_connection" in src:
+            raise Exception("Recarga inestable al volver a lista de vuelos.")
+    except Exception:
+        print("Reintentando retorno a lista de vuelos tras limpiar caché...")
+        _limpiar_sesion(driver)
+        time.sleep(1.5)
+        driver.get(flight_list_url)
+        generals.esperar_y_determinar_flujo(driver, wait, timeout=25)
+
+
+def extraer_equipaje_vuelos(driver, wait, tipo_vuelo="Todos", moneda="CLP", usar_heuristica=True):
+    """
+    Flujo optimizado de extracción de Carry-On y Maleta 23 kg (+ Basic/Light/Full).
+    Usa esperas explícitas cortas en lugar de sleeps fijos y salta el mapa de asientos.
+    """
+    estado_heur = "ON" if usar_heuristica else "OFF"
+    print(f"\nExtrayendo Carry-On y Maleta 23kg (Filtro: {tipo_vuelo} | Moneda: {moneda} | Heurística: {estado_heur})...")
+
+    resultados = []
+    checked_prices = []
+    flight_list_url = driver.current_url
+
+    # 1. Mapear vuelos candidatos en la lista
+    vuelos_pendientes = []
+    try:
+        items = esperar_vuelos_completos(driver, wait)
+        for idx, item in enumerate(items):
+            if not item.is_displayed():
+                continue
+            data = price.parse_flight_item(item, idx, currency=moneda)
+            if not data or data["hora_salida"] == "N" or data["precio"] == 0:
+                continue
+            vuelos_pendientes.append({
+                "hora": data["hora_salida"],
+                "precio": _to_numeric(data["precio"]),
+                "escalas": data.get("escalas", "N"),
+            })
+    except Exception:
+        print("No hay vuelos para procesar.")
+        return []
+
+    # 2. Recorrer vuelos filtrados y entrar a la pantalla de equipaje
+    for vuelo_obj in vuelos_pendientes:
+        hora_salida = vuelo_obj["hora"]
+        current_price = vuelo_obj["precio"]
+        escalas_raw = vuelo_obj["escalas"]
+
+        if escalas_raw == "N":
+            if tipo_vuelo == "Directos":
+                continue
+            escalas = 0
+        else:
+            escalas = int(_to_numeric(escalas_raw))
+
+        if tipo_vuelo == "Directos" and escalas > 0:
+            print(f"Vuelo {hora_salida} ignorado (Boteado; se buscan Directos).")
+            continue
+        if tipo_vuelo == "Boteados" and escalas == 0:
+            print(f"Vuelo {hora_salida} ignorado (Directo; se buscan Boteados).")
+            continue
+
+        if usar_heuristica:
+            es_usd = (moneda.upper() == "USD") or (current_price < 5000)
+            umbral = 10.0 if es_usd else 8000
+            if checked_prices and any(abs(current_price - cp) <= umbral for cp in checked_prices):
+                etiqueta = "USD" if es_usd else "CLP"
+                print(f"[REGLA {umbral} {etiqueta}] Vuelo {hora_salida} ({current_price}): Ignorado.")
+                continue
+
+        print(f"\nExplorando equipaje vuelo {hora_salida} | lista {current_price} {moneda} | escalas={escalas}")
+
+        try:
+            _volver_a_lista_vuelos(driver, wait, flight_list_url)
+            items = esperar_vuelos_completos(driver, wait)
+
+            vuelo_element = None
+            for idx, item in enumerate(items):
+                if not item.is_displayed():
+                    continue
+                d_item = price.parse_flight_item(item, idx, currency=moneda)
+                if d_item["hora_salida"] == hora_salida and (
+                    vuelo_element is None or _to_numeric(d_item["precio"]) == current_price
+                ):
+                    vuelo_element = item
+                    if _to_numeric(d_item["precio"]) == current_price:
+                        break
+
+            if not vuelo_element:
+                print(f"No se encontró el vuelo {hora_salida} en la lista.")
+                continue
+
+            if not price.expand_flight_card(driver, vuelo_element):
+                print(f"No se expandió la tarjeta {hora_salida}.")
+                continue
+
+            # Asegurar tab Economy si aparece
+            try:
+                xpath_economy = ".//button[contains(@class, 'cabinGroupingTabstyles') and .//span[contains(text(), 'Economy') and not(contains(text(), 'Premium'))]]"
+                tab_eco = vuelo_element.find_elements(By.XPATH, xpath_economy)
+                if tab_eco and tab_eco[0].get_attribute("aria-expanded") == "false":
+                    driver.execute_script("arguments[0].click();", tab_eco[0])
+                    time.sleep(0.5)
+            except Exception:
+                pass
+
+            brands = price.parse_brand_offers(vuelo_element, basic_fallback=current_price, currency=moneda)
+
+            # Click Elegir Basic
+            try:
+                basic_btn = WebDriverWait(driver, 6).until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, "button[id*='bundle-detail-0'][id$='flight-select']"))
+                )
+                driver.execute_script("arguments[0].click();", basic_btn)
+            except TimeoutException:
+                print(f"Vuelo {hora_salida}: botón Elegir Basic no encontrado.")
+                continue
+
+            # Avanzar desde ofertas-vuelos hasta seleccion-asientos / tienda
+            # (reintenta clic en modales y #button9 hasta salir de ofertas-vuelos)
+            deadline_nav = time.time() + 20
+            while time.time() < deadline_nav:
+                cur = (driver.current_url or "").lower()
+                if "seleccion-asientos" in cur or "/tienda" in cur:
+                    break
+                clicked_step = False
+                for sel in (
+                    '[data-testid="current-brand-button"]',
+                    '#current-brand-button',
+                    '#latam-plus-continue',
+                    '#button9',
+                    '#continue-button',
+                ):
+                    els = [e for e in driver.find_elements(By.CSS_SELECTOR, sel) if e.is_displayed() and e.is_enabled()]
+                    if els:
+                        driver.execute_script("arguments[0].click();", els[0])
+                        clicked_step = True
+                        time.sleep(0.9)
+                        break
+                if not clicked_step:
+                    time.sleep(0.4)
+
+            # Saltar pantalla de asientos hasta llegar a /tienda (soporta 1 o 2 tramos)
+            deadline_seats = time.time() + 25
+            while time.time() < deadline_seats:
+                cur = (driver.current_url or "").lower()
+                if "/tienda" in cur:
+                    break
+                clicked_seat = False
+                for sel in (
+                    "#buttonChooseLater",
+                    "#btn-next-flight",
+                    "#btn-confirm-and-continue",
+                    "button[data-testid='btn-confirm-cart-section']",
+                ):
+                    els = [e for e in driver.find_elements(By.CSS_SELECTOR, sel) if e.is_displayed() and e.is_enabled()]
+                    if els:
+                        driver.execute_script("arguments[0].click();", els[0])
+                        clicked_seat = True
+                        time.sleep(1.0)
+                        break
+                if not clicked_seat:
+                    time.sleep(0.4)
+
+            # Esperar tarjetas reales de equipaje (NO skeletons)
+            carry_on = 0
+            maleta_23kg = 0
+            try:
+                WebDriverWait(driver, 18).until(
+                    lambda d: any(
+                        e.is_displayed()
+                        for e in d.find_elements(
+                            By.CSS_SELECTOR,
+                            "label[data-testid='carry-on--radio__label'], li[data-testid='offer-baggage-23']",
+                        )
+                    )
+                )
+                co_els = driver.find_elements(By.CSS_SELECTOR, "label[data-testid='carry-on--radio__label']")
+                if co_els:
+                    carry_on = _to_numeric(
+                        generals.clean_price(co_els[0].get_attribute("textContent"), default_currency=moneda)
+                    )
+                m23_els = driver.find_elements(By.CSS_SELECTOR, "li[data-testid='offer-baggage-23'] [data-testid='next-price']")
+                if m23_els:
+                    maleta_23kg = _to_numeric(
+                        generals.clean_price(m23_els[0].get_attribute("textContent"), default_currency=moneda)
+                    )
+            except TimeoutException:
+                print(f"Vuelo {hora_salida}: timeout esperando tarjetas de equipaje (URL={driver.current_url[:70]}).")
+
+            fila = {
+                "hora_salida": hora_salida,
+                "escalas": escalas,
+                "Basic": _to_numeric(brands.get("Basic", current_price)),
+                "Light_Delta": _to_numeric(brands.get("Light_Delta", 0)),
+                "Full_Delta": _to_numeric(brands.get("Full_Delta", 0)),
+                "Carry_On": carry_on,
+                "Maleta_23kg": maleta_23kg,
+            }
+            resultados.append(fila)
+            checked_prices.append(current_price)
+            print(
+                f"OK {hora_salida}: Basic={fila['Basic']} | Light+={fila['Light_Delta']} | Full+={fila['Full_Delta']} "
+                f"| CarryOn={fila['Carry_On']} | Maleta23kg={fila['Maleta_23kg']} ({moneda})"
+            )
+
+        except Exception as e:
+            print(f"Error extrayendo equipaje vuelo {hora_salida}: {e}")
+            continue
+
+    return resultados
+
+
+def getFlightBaggagePrices(
+    driver,
+    wait,
+    origin: str,
+    destiny: str,
+    fechas_objetivo: list,
+    tipo_vuelo="Todos",
+    base_url="https://www.latamairlines.com/cl/es",
+    moneda=None,
+    usar_heuristica=True,
+):
+    """
+    Por cada fecha: busca en LATAM (CL o PE) y extrae Carry_On + Maleta_23kg (+ Basic/Light/Full).
+    Limpia cookies/storage al terminar cada día buscado.
+    """
+    if not moneda:
+        moneda = "USD" if "/pe/" in base_url.lower() else "CLP"
+
+    print(f"Iniciando extracción de equipaje para {origin}-{destiny} | Sitio: {base_url} | Moneda: {moneda} | Vuelos: {tipo_vuelo}")
+    all_results = []
+
+    try:
+        for idx, fecha in enumerate(fechas_objetivo):
+            print(f"\n" + "=" * 60)
+            print(f"PROCESANDO FECHA {idx + 1}/{len(fechas_objetivo)}: {fecha.strftime('%d/%m/%Y')}")
+            print("=" * 60)
+
+            try:
+                cur_url = (driver.current_url or "").rstrip("/")
+                if idx > 0 or cur_url != base_url.rstrip("/"):
+                    print(f"Cargando Home Page ({base_url})...")
+                    driver.get(base_url)
+                    time.sleep(2.5 if moneda == "USD" else 1.5)
+                else:
+                    time.sleep(1.5 if moneda == "USD" else 0.5)
+
+                generals.completeFirstInputs(wait, origin, destiny)
+                generals.completeFirstSearch(wait, fecha.day, fecha.month, fecha.year)
+
+                try:
+                    generals.close_extra_windows(driver, wait)
+                    generals.dismiss_cookies_and_banners(driver)
+                except Exception as e:
+                    print(f"Aviso en close_extra_windows: {e}")
+
+                flujo = generals.esperar_y_determinar_flujo(driver, wait)
+                fecha_actual = fecha
+
+                if flujo != "normal":
+                    print(f"Carga inicial inestable para {fecha}. Intentando avanzar un día...")
+                    siguiente = generals.avanzar_dia(driver, wait, "error", fecha_actual)
+                    if siguiente:
+                        fecha_actual = siguiente
+                        flujo = generals.esperar_y_determinar_flujo(driver, wait)
+                    else:
+                        print("No se pudo avanzar. Saltando a la siguiente fecha.")
+                        continue
+
+                if flujo != "normal":
+                    print(f"No hay vuelos disponibles para {fecha_actual}.")
+                    continue
+
+                url_actual = driver.current_url
+                parsed_url = urllib.parse.urlparse(url_actual)
+                query_params = urllib.parse.parse_qs(parsed_url.query)
+
+                url_dest = query_params.get("destination", [""])[0].upper()
+                if url_dest and url_dest != destiny.upper():
+                    print(f"⚠️ URL destino ({url_dest}) no coincide con {destiny.upper()}; omitiendo para evitar datos cruzados.")
+                    continue
+
+                fecha_real_vuelo = str(fecha_actual)
+                if "outbound" in query_params:
+                    fecha_real_vuelo = query_params["outbound"][0].split("T")[0]
+
+                print(f"Vuelos encontrados para {fecha_real_vuelo}. Extrayendo equipaje...")
+                vuelos = extraer_equipaje_vuelos(
+                    driver, wait, tipo_vuelo, moneda=moneda, usar_heuristica=usar_heuristica
+                )
+
+                all_results.append({
+                    "fecha_buscada": str(fecha),
+                    "fecha_extraida": fecha_real_vuelo,
+                    "moneda": moneda,
+                    "vuelos": vuelos,
+                })
+                print(f"Guardados {len(vuelos)} vuelo(s) con equipaje para {fecha_real_vuelo}.")
+            finally:
+                print("Limpiando cookies y storage...")
+                _limpiar_sesion(driver)
+
+    except Exception as e:
+        import traceback
+        print(f"Error no controlado en getFlightBaggagePrices: {e}")
+        traceback.print_exc()
+
+    print("Se completaron todas las fechas solicitadas para esta ruta.")
+    return all_results
+
+
 # ---------------------------------------------------------------------------
 # LEGACY: pasajeros / ancillaries (checkout). No usado por el entrypoint actual.
 # ---------------------------------------------------------------------------

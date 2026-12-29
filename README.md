@@ -1,6 +1,6 @@
-# BundleScrapper (Extractor de Tarifas LATAM Airlines)
+# BundleScrapper (Extractor de Tarifas y Equipaje LATAM Airlines)
 
-Herramienta en Python para extraer automáticamente los precios de vuelos y sus familias tarifarias (**Basic**, **Light_Delta** y **Full_Delta**) desde **LATAM Airlines Chile (`CLP`)** y **LATAM Airlines Perú (`USD`)**, guardando todo en un archivo `.csv` listo para abrir en Excel.
+Herramienta en Python para extraer automáticamente los precios de vuelos, sus familias tarifarias (**Basic**, **Light_Delta** y **Full_Delta**) y, opcionalmente, los precios de equipaje adicional (**Carry_On** y **Maleta_23kg**) desde **LATAM Airlines Chile (`CLP`)** y **LATAM Airlines Perú (`USD`)**, guardando todo en un archivo `.csv` listo para abrir en Excel.
 
 ---
 
@@ -60,13 +60,13 @@ Cada vez que quieras extraer precios:
    - **Mac / Linux:** `python3 scrapper.py`
    - **Windows:** `python scrapper.py`
 
-El programa te hará **5 preguntas en pantalla**. Escribe tu respuesta en cada línea y presiona **Enter**.
+El programa te hará **7 preguntas en pantalla** (la mayoría con opción por defecto al presionar **Enter**). Escribe tu respuesta en cada línea y presiona **Enter**.
 
 ---
 
 ## Ejemplos exactos de qué escribir en el menú
 
-### Ejemplo 1: Vuelos en Chile (`CL`, pesos chilenos)
+### Ejemplo 1: Solo Tarifas / Bundles en Chile (`CL`, pesos chilenos)
 
 Supongamos que quieres buscar vuelos **directos** desde **Santiago (`SCL`)** hacia **Concepción (`CCP`)** y **Puerto Montt (`PMC`)** para el **15 y 16 de enero de 2027**.
 
@@ -85,6 +85,13 @@ Formato DD/MM/YYYY, separadas por coma (ej: 27/03/2026, 04/04/2026): 15/01/2027,
 
 4. Filtro de vuelos (Todos / Directos / Boteados)
 Deja en blanco para 'Todos': Directos                                                     ◀── escribe Directos, Boteados o deja vacío
+
+5. Modo de extracción:
+   1 = Solo Tarifas / Bundles (Basic, Light_Delta, Full_Delta) [más rápido]
+   2 = Tarifas + Equipaje (agrega Carry_On y Maleta_23kg desde el checkout)
+Elige 1 o 2 [Enter para 1]: 1                                                             ◀── 1 (o Enter) para solo tarifas
+
+6. ¿Usar heurística de velocidad? (S = Sí / N = No, revisa todos) [Enter para S]: S       ◀── S para rápido, N para revisar todos
 ```
 
 Luego el programa mostrará un resumen para confirmar y abrirá Google Chrome automáticamente:
@@ -93,9 +100,10 @@ Luego el programa mostrará un resumen para confirmar y abrirá Google Chrome au
 ============================================================
 RESUMEN DE LA BÚSQUEDA
 Sitio: CL (https://www.latamairlines.com/cl/es) | Moneda: CLP
+Modo: Solo Tarifas / Bundles
 Rutas: ['SCL'] -> ['CCP', 'PMC']
 Fechas: ['15/01/2027', '16/01/2027']
-Filtro: Directos
+Filtro: Directos | Heurística: ON
 Archivo salida: extraccion_latam.csv
 ============================================================
 ```
@@ -114,9 +122,45 @@ Formato DD/MM/YYYY, separadas por coma (ej: 27/03/2026, 04/04/2026): 29/12/2026,
 
 4. Filtro de vuelos (Todos / Directos / Boteados)
 Deja en blanco para 'Todos': Directos
+
+5. Modo de extracción:
+   1 = Solo Tarifas / Bundles (Basic, Light_Delta, Full_Delta) [más rápido]
+   2 = Tarifas + Equipaje (agrega Carry_On y Maleta_23kg desde el checkout)
+Elige 1 o 2 [Enter para 1]: 1
+
+6. ¿Usar heurística de velocidad? (S = Sí / N = No, revisa todos) [Enter para S]: N
 ```
 
 Los resultados se guardarán automáticamente en `extraccion_latam_pe.csv`.
+
+### Ejemplo 3: Tarifas + Equipaje (`Carry_On` y `Maleta_23kg`)
+
+Este modo selecciona la tarifa **Basic** de cada vuelo, avanza automáticamente por el checkout (saltando la selección de asientos), lee en la tienda de LATAM los valores de **Equipaje de mano (`Carry_On`)** y **Maleta facturada de 23 kg (`Maleta_23kg`)**, y limpia la sesión/carrito antes de pasar al siguiente vuelo.
+
+Para extraer todos los vuelos **directos** de **Santiago (`SCL`)** a **Calama (`CJC`)** del **29/12/2026 al 01/01/2027** sin heurística:
+
+```text
+0. Sitio LATAM (CL = Chile CLP / PE = Perú USD) [Enter para CL]: CL
+1. Ingrese el/los Orígenes (separados por coma, ej: SCL, IQQ o LIM): SCL
+2. Ingrese el/los Destinos (separados por coma, ej: BBA, ZAL o CUZ, AQP): CJC
+
+3. Ingrese las fechas exactas a buscar.
+Formato DD/MM/YYYY, separadas por coma (ej: 27/03/2026, 04/04/2026): 29/12/2026, 30/12/2026, 31/12/2026, 01/01/2027
+
+4. Filtro de vuelos (Todos / Directos / Boteados)
+Deja en blanco para 'Todos': Directos
+
+5. Modo de extracción:
+   1 = Solo Tarifas / Bundles (Basic, Light_Delta, Full_Delta) [más rápido]
+   2 = Tarifas + Equipaje (agrega Carry_On y Maleta_23kg desde el checkout)
+Elige 1 o 2 [Enter para 1]: 2
+
+6. ¿Usar heurística de velocidad? (S = Sí / N = No, revisa todos) [Enter para S]: N
+```
+
+Los resultados se guardarán en `equipaje_latam.csv` (o `equipaje_latam_pe.csv` si elegiste `PE`), incluyendo tanto los saltos tarifarios (`Basic`, `Light_Delta`, `Full_Delta`) como `Carry_On` y `Maleta_23kg`.
+
+> **Tiempo estimado en modo Equipaje:** como el navegador entra al checkout por cada vuelo, demora ~30–40 segundos por vuelo (aprox. 5–6 minutos por día con ~10 vuelos directos). Si quieres acelerar búsquedas largas, deja la heurística en `S`.
 
 ---
 
@@ -141,8 +185,12 @@ Los resultados se guardarán automáticamente en `extraccion_latam_pe.csv`.
 ## ¿Dónde queda el archivo y cómo abrirlo en Excel?
 
 El resultado se guarda dentro de la misma carpeta `BundleScrapper`:
-- Si elegiste **`CL`** → `extraccion_latam.csv`
-- Si elegiste **`PE`** → `extraccion_latam_pe.csv`
+- **Modo 1 (Solo Tarifas / Bundles):**
+  - Si elegiste **`CL`** → `extraccion_latam.csv`
+  - Si elegiste **`PE`** → `extraccion_latam_pe.csv`
+- **Modo 2 (Tarifas + Equipaje):**
+  - Si elegiste **`CL`** → `equipaje_latam.csv`
+  - Si elegiste **`PE`** → `equipaje_latam_pe.csv`
 
 > **¡Atención!** Cada vez que corres el programa, las filas nuevas se **agregan al final** del archivo existente (no se borra lo anterior). Si quieres empezar una extracción en limpio, renombra o mueve el `.csv` anterior antes de ejecutar `scrapper.py`.
 
@@ -160,6 +208,8 @@ El archivo está separado por **punto y coma (`;`)** y en `USD` usa coma decimal
 | `Basic` | Precio de la tarifa **Basic**. |
 | `Light_Delta` | Monto adicional sobre Basic para subir a **Light**. |
 | `Full_Delta` | Monto adicional sobre Basic para subir a **Full**. |
+| `Carry_On` *(solo Modo 2)* | Precio del equipaje de mano en cabina (`0` si la tarifa disponible ya lo incluye). |
+| `Maleta_23kg` *(solo Modo 2)* | Precio de la maleta facturada de 23 kg. |
 | `Modalidad` | Filtro elegido (`Todos`, `Directos` o `Boteados`). |
 | `Moneda` | `CLP` (pesos chilenos) o `USD` (dólares). |
 
@@ -182,39 +232,42 @@ Abrirá Chrome, buscará 1 solo día (`SCL -> CCP`) y creará `smoke_extraccion_
 
 ---
 
-## Uso avanzado: desactivar la heurística o buscar rangos largos
+## Uso avanzado: ejecución desde scripts Python
 
-Por defecto, `scrapper.py` usa una **heurística de velocidad** (`usar_heuristica=True`) que evita abrir vuelos cuyo precio base esté dentro de **8.000 CLP** (Chile) o **10 USD** (Perú) respecto a otro vuelo ya revisado ese mismo día.
+Si necesitas automatizar rangos largos o exportar a un nombre de archivo personalizado, puedes invocar directamente las funciones de `anc.py`:
 
-Si necesitas extraer **absolutamente todos los vuelos sin omitir ninguno**, puedes invocar `anc.getFlightBrandPrices` desde un script propio pasando `usar_heuristica=False`:
+- **Solo Tarifas / Bundles:** `anc.getFlightBrandPrices(...)` + `anc.exportar_a_csv(...)`
+- **Tarifas + Equipaje (Carry-On y Maleta 23 kg):** `anc.getFlightBaggagePrices(...)` + `anc.exportar_equipaje_a_csv(...)`
+
+Ejemplo extrayendo **tarifas + equipaje** sin heurística (`usar_heuristica=False`):
 
 ```python
 from datetime import date, timedelta
 import anc
 import generals
 
-base_url = "https://www.latamairlines.com/pe/es"  # o "/cl/es" para Chile (CLP)
-moneda = "USD"                                    # o "CLP"
-fechas = [date(2026, 12, 29) + timedelta(days=i) for i in range(5)]
+base_url = "https://www.latamairlines.com/cl/es"  # o "/pe/es" para Perú (USD)
+moneda = "CLP"                                    # o "USD"
+fechas = [date(2026, 12, 29) + timedelta(days=i) for i in range(4)]
 
 driver, wait = generals.iniciarDriver(base_url)
 try:
-    resultados = anc.getFlightBrandPrices(
+    resultados = anc.getFlightBaggagePrices(
         driver,
         wait,
-        origin="LIM",
-        destiny="PIU",
+        origin="SCL",
+        destiny="CJC",
         fechas_objetivo=fechas,
         tipo_vuelo="Directos",
         base_url=base_url,
         moneda=moneda,
         usar_heuristica=False,
     )
-    anc.exportar_a_csv(
+    anc.exportar_equipaje_a_csv(
         resultados,
-        origin="LIM",
-        destiny="PIU",
-        filename="vuelos_pe_lim_piu.csv",
+        origin="SCL",
+        destiny="CJC",
+        filename="equipaje_scl_cjc.csv",
         tipo_vuelo="Directos",
         moneda=moneda,
     )
@@ -228,8 +281,8 @@ finally:
 
 | Archivo | Función |
 | --- | --- |
-| `scrapper.py` | Menú interactivo principal que ejecutas desde la terminal. |
-| `anc.py` | Recorre fechas, aplica/omite heurística, extrae bundles y exporta a CSV. |
+| `scrapper.py` | Menú interactivo principal (permite elegir Modo Bundles o Modo Equipaje y heurística). |
+| `anc.py` | Recorre fechas, aplica/omite heurística, extrae bundles y equipaje (`Carry_On` / `Maleta_23kg`) y exporta a CSV. |
 | `price.py` | Lee hora de salida, precio, escalas y tarifas `Basic` / `Light` / `Full`. |
 | `generals.py` | Abre Chrome automáticamente, llena el buscador y limpia formatos de precios. |
 | `smoke_test.py` | Test rápido de 1 ruta y 1 fecha para validar el entorno. |

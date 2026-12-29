@@ -37,11 +37,13 @@ SITIOS_LATAM = {
         "url": "https://www.latamairlines.com/cl/es",
         "moneda": "CLP",
         "csv": "extraccion_latam.csv",
+        "csv_equipaje": "equipaje_latam.csv",
     },
     "PE": {
         "url": "https://www.latamairlines.com/pe/es",
         "moneda": "USD",
         "csv": "extraccion_latam_pe.csv",
+        "csv_equipaje": "equipaje_latam_pe.csv",
     },
 }
 
@@ -85,16 +87,28 @@ def pedir_datos_usuario():
     if not modalidad:
         modalidad = "Todos"
 
+    print("\n5. Modo de extracción:")
+    print("   1 = Solo Tarifas / Bundles (Basic, Light_Delta, Full_Delta) [más rápido]")
+    print("   2 = Tarifas + Equipaje (agrega Carry_On y Maleta_23kg desde el checkout)")
+    modo_in = input("Elige 1 o 2 [Enter para 1]: ").strip()
+    modo = "EQUIPAJE" if modo_in == "2" else "BUNDLES"
+
+    heur_in = input("\n6. ¿Usar heurística de velocidad? (S = Sí / N = No, revisa todos) [Enter para S]: ").upper().strip()
+    usar_heuristica = heur_in != "N"
+
+    csv_salida = cfg_sitio["csv_equipaje"] if modo == "EQUIPAJE" else cfg_sitio["csv"]
+
     print("\n" + "=" * 60)
     print("RESUMEN DE LA BÚSQUEDA")
     print(f"Sitio: {sitio} ({cfg_sitio['url']}) | Moneda: {cfg_sitio['moneda']}")
+    print(f"Modo: {'Tarifas + Equipaje (Carry-On / Maleta 23kg)' if modo == 'EQUIPAJE' else 'Solo Tarifas / Bundles'}")
     print(f"Rutas: {origenes} -> {destinos}")
     print(f"Fechas: {[f.strftime('%d/%m/%Y') for f in fechas_a_buscar]}")
-    print(f"Filtro: {modalidad}")
-    print(f"Archivo salida: {cfg_sitio['csv']}")
+    print(f"Filtro: {modalidad} | Heurística: {'ON' if usar_heuristica else 'OFF'}")
+    print(f"Archivo salida: {csv_salida}")
     print("=" * 60 + "\n")
 
-    return origenes, destinos, fechas_a_buscar, modalidad, cfg_sitio
+    return origenes, destinos, fechas_a_buscar, modalidad, cfg_sitio, modo, usar_heuristica, csv_salida
 
 
 ## DOM CL SCL: ["ANF","ARI","BBA","CCP","CJC","CPO","IQQ","LSC","MHC","PMC","PNT","PUQ","ZAL","ZCO","ZOS"]
@@ -103,14 +117,27 @@ def pedir_datos_usuario():
 if __name__ == "__main__":
     evitar_suspension()
 
-    origenes, destinos, fechas_a_buscar, modalidad, cfg_sitio = pedir_datos_usuario()
+    origenes, destinos, fechas_a_buscar, modalidad, cfg_sitio, modo, usar_heuristica, csv_filename = pedir_datos_usuario()
     base_url = cfg_sitio["url"]
     moneda = cfg_sitio["moneda"]
-    csv_filename = cfg_sitio["csv"]
 
     tiempo_inicio = time.time()
     print("Iniciando el navegador...")
     driver, wait = generals.iniciarDriver(base_url)
+
+    def _ejecutar_ruta(origen, destino):
+        if modo == "EQUIPAJE":
+            res = anc.getFlightBaggagePrices(
+                driver, wait, origen, destino, fechas_a_buscar, modalidad,
+                base_url=base_url, moneda=moneda, usar_heuristica=usar_heuristica,
+            )
+            anc.exportar_equipaje_a_csv(res, origen, destino, csv_filename, modalidad, moneda=moneda)
+        else:
+            res = anc.getFlightBrandPrices(
+                driver, wait, origen, destino, fechas_a_buscar, modalidad,
+                base_url=base_url, moneda=moneda, usar_heuristica=usar_heuristica,
+            )
+            anc.exportar_a_csv(res, origen, destino, csv_filename, modalidad, moneda=moneda)
 
     try:
         if len(origenes) == 1 and len(destinos) >= 1:
@@ -120,11 +147,7 @@ if __name__ == "__main__":
                 print(f"INICIANDO RUTA: {origen} -> {destino} ({i + 1} de {len(destinos)})")
                 print(f"{'=' * 60}\n")
 
-                res = anc.getFlightBrandPrices(
-                    driver, wait, origen, destino, fechas_a_buscar, modalidad,
-                    base_url=base_url, moneda=moneda,
-                )
-                anc.exportar_a_csv(res, origen, destino, csv_filename, modalidad, moneda=moneda)
+                _ejecutar_ruta(origen, destino)
 
                 if i < len(destinos) - 1:
                     print(f"Ruta {origen}-{destino} terminada. Continuando con siguiente ruta...")
@@ -136,11 +159,7 @@ if __name__ == "__main__":
                 print(f"INICIANDO RUTA: {origen} -> {destino} ({i + 1} de {len(origenes)})")
                 print(f"{'=' * 60}\n")
 
-                res = anc.getFlightBrandPrices(
-                    driver, wait, origen, destino, fechas_a_buscar, modalidad,
-                    base_url=base_url, moneda=moneda,
-                )
-                anc.exportar_a_csv(res, origen, destino, csv_filename, modalidad, moneda=moneda)
+                _ejecutar_ruta(origen, destino)
 
                 if i < len(origenes) - 1:
                     print(f"Ruta {origen}-{destino} terminada. Continuando con siguiente ruta...")
